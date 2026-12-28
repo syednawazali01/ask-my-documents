@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigModule } from '@nestjs/config';
 import { AppController } from './app.controller.js';
 import { validateEnv } from './config/env.validation.js';
+import { DocumentsModule } from './documents/documents.module.js';
 
 @Module({
   imports: [
@@ -10,6 +11,7 @@ import { validateEnv } from './config/env.validation.js';
       isGlobal: true,
       validate: validateEnv,
     }),
+    DocumentsModule,
   ],
   controllers: [AppController],
   providers: [],
