@@ -10,6 +10,7 @@ import {
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EnvironmentVariables } from '../config/env.validation.js';
+import { cosineSimilarity } from '../common/math.js';
 import {
   ChunkRecord,
   DocumentRecord,
@@ -355,6 +356,38 @@ export class VectorStoreService {
       };
       await this.saveAtomic(emptyStore);
     });
+  }
+
+  /**
+   * Scores every stored chunk against the query vector using cosine similarity,
+   * returning up to topK chunks that meet similarityThreshold plus the highest raw score.
+   */
+  searchSimilarChunks(
+    store: VectorStoreFile,
+    queryEmbedding: number[],
+    topK: number,
+    similarityThreshold: number,
+  ): {
+    topScore: number | null;
+    matches: Array<{ chunk: ChunkRecord; score: number }>;
+  } {
+    if (store.chunks.length === 0) {
+      return { topScore: null, matches: [] };
+    }
+
+    const scored = store.chunks
+      .map((chunk) => ({
+        chunk,
+        score: cosineSimilarity(queryEmbedding, chunk.embedding),
+      }))
+      .sort((a, b) => b.score - a.score);
+
+    const topScore = scored[0].score;
+    const matches = scored
+      .filter((item) => item.score >= similarityThreshold)
+      .slice(0, topK);
+
+    return { topScore, matches };
   }
 
   private async saveAtomic(store: VectorStoreFile): Promise<void> {

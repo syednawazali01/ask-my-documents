@@ -5,6 +5,7 @@ import { ConfigService } from '@nestjs/config';
 import { EnvironmentVariables, validateEnv } from '../config/env.validation.js';
 import {
   EmbeddingClient,
+  GeminiModelsClient,
   GeminiService,
   retryOnRateLimit,
   validateEmbeddings,
@@ -13,7 +14,7 @@ import {
 function makeService(overrides: Record<string, string> = {}) {
   const validated = validateEnv({
     GEMINI_EMBEDDING_MODEL: 'gemini-embedding-001',
-    GEMINI_EMBEDDING_DIMENSIONS: '4',
+    GEMINI_EMBEDDING_DIMENSIONS: '128',
     ...overrides,
   });
   return new GeminiService(
@@ -192,5 +193,68 @@ describe('GeminiService.embedDocuments (mocked client)', () => {
     assert.equal(calls.length, 2);
     assert.equal(calls[0].taskType, undefined);
     assert.equal(calls[0].contents, 'a');
+  });
+});
+
+describe('GeminiService.embedQuery & generateAnswer (mocked client)', () => {
+  it('uses RETRIEVAL_QUERY taskType for gemini-embedding-001', async () => {
+    const service = makeService({
+      GEMINI_EMBEDDING_MODEL: 'gemini-embedding-001',
+      GEMINI_EMBEDDING_DIMENSIONS: '128',
+    });
+    let seenTaskType: string | undefined;
+    const vec = Array.from({ length: 128 }, () => 0.1);
+
+    const mockClient: EmbeddingClient = {
+      async embedContent(params) {
+        seenTaskType = params.config?.taskType;
+        return { embeddings: [{ values: vec }] };
+      },
+    };
+
+    const result = await service.embedQuery('When does it open?', {
+      client: mockClient,
+    });
+    assert.equal(seenTaskType, 'RETRIEVAL_QUERY');
+    assert.equal(result.length, 128);
+  });
+
+  it('retries 429 on generateAnswer and returns grounded text', async () => {
+    const service = makeService({ GEMINI_MODEL: 'gemini-3.5-flash-lite' });
+    let calls = 0;
+    const mockClient: Pick<GeminiModelsClient, 'generateContent'> = {
+      async generateContent() {
+        calls += 1;
+        if (calls === 1) {
+          throw { status: 429, message: 'RESOURCE_EXHAUSTED' };
+        }
+        return { text: '  It opens at 8 AM.  ' };
+      },
+    };
+
+    const answer = await service.generateAnswer(
+      { systemInstruction: 'Only use sources.', prompt: 'When does it open?' },
+      { client: mockClient, maxRetries: 2, baseDelayMs: 1, sleep: async () => undefined },
+    );
+    assert.equal(calls, 2);
+    assert.equal(answer, 'It opens at 8 AM.');
+  });
+
+  it('rejects empty text from generateAnswer', async () => {
+    const service = makeService();
+    const mockClient: Pick<GeminiModelsClient, 'generateContent'> = {
+      async generateContent() {
+        return { text: '   ' };
+      },
+    };
+
+    await assert.rejects(
+      () =>
+        service.generateAnswer(
+          { systemInstruction: 'sys', prompt: 'q' },
+          { client: mockClient },
+        ),
+      /empty answer/i,
+    );
   });
 });

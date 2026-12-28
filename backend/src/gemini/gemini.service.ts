@@ -14,7 +14,7 @@ import {
   isGeminiKeyConfigured,
 } from '../config/env.validation.js';
 
-export interface EmbeddingClient {
+export interface GeminiModelsClient {
   embedContent(params: {
     model: string;
     contents: string | string[];
@@ -23,7 +23,18 @@ export interface EmbeddingClient {
       taskType?: string;
     };
   }): Promise<{ embeddings?: Array<{ values?: number[] }> }>;
+  generateContent(params: {
+    model: string;
+    contents: string;
+    config?: {
+      systemInstruction?: string;
+      temperature?: number;
+    };
+  }): Promise<{ text?: string }>;
 }
+
+/** Backwards-compatible alias kept for embedding tests. */
+export type EmbeddingClient = Pick<GeminiModelsClient, 'embedContent'>;
 
 export interface RetryOptions {
   maxRetries: number;
@@ -135,6 +146,10 @@ export class GeminiService {
     private readonly configService: ConfigService<EnvironmentVariables, true>,
   ) {}
 
+  getLlmModel(): string {
+    return this.configService.get('GEMINI_MODEL', { infer: true });
+  }
+
   getEmbeddingModel(): string {
     return this.configService.get('GEMINI_EMBEDDING_MODEL', { infer: true });
   }
@@ -145,7 +160,7 @@ export class GeminiService {
     });
   }
 
-  protected getModelsClient(): EmbeddingClient {
+  protected getModelsClient(): GeminiModelsClient {
     const apiKey = this.configService.get('GEMINI_API_KEY', { infer: true });
     if (!isGeminiKeyConfigured(apiKey)) {
       throw new ServiceUnavailableException(
@@ -246,5 +261,141 @@ export class GeminiService {
     }
 
     return allVectors;
+  }
+
+  /**
+   * Embeds a single user question using RETRIEVAL_QUERY for gemini-embedding-001.
+   */
+  async embedQuery(
+    question: string,
+    overrides?: {
+      client?: EmbeddingClient;
+      maxRetries?: number;
+      baseDelayMs?: number;
+      sleep?: (ms: number) => Promise<void>;
+    },
+  ): Promise<number[]> {
+    const model = this.getEmbeddingModel();
+    const expectedDimensions = this.getEmbeddingDimensions();
+    const modelsClient = overrides?.client ?? this.getModelsClient();
+    const isEmbeddingV2 = model.startsWith('gemini-embedding-2');
+
+    const retryOpts: RetryOptions = {
+      maxRetries: overrides?.maxRetries ?? DEFAULT_MAX_RETRIES,
+      baseDelayMs: overrides?.baseDelayMs ?? DEFAULT_BASE_DELAY_MS,
+      sleep: overrides?.sleep,
+      onRetry: (attempt, max, delay) => {
+        this.logger.warn(
+          `Gemini query embedding rate limit (429); retry ${attempt}/${max} in ${delay}ms.`,
+        );
+      },
+    };
+
+    let response: { embeddings?: Array<{ values?: number[] }> };
+    try {
+      response = await retryOnRateLimit(
+        () =>
+          modelsClient.embedContent({
+            model,
+            contents: question,
+            config: {
+              outputDimensionality: expectedDimensions,
+              ...(isEmbeddingV2 ? {} : { taskType: 'RETRIEVAL_QUERY' }),
+            },
+          }),
+        retryOpts,
+      );
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+      const status =
+        error && typeof error === 'object' && 'status' in error
+          ? String((error as { status: unknown }).status)
+          : 'unknown';
+      this.logger.error(
+        `Gemini query embedding failed (model=${model}, status=${status}).`,
+      );
+      throw new BadGatewayException(
+        `Gemini query embedding failed (status=${status}). Check your GEMINI_API_KEY and GEMINI_EMBEDDING_MODEL in backend/.env.`,
+      );
+    }
+
+    const [vector] = validateEmbeddings(
+      response.embeddings,
+      1,
+      expectedDimensions,
+    );
+    return vector;
+  }
+
+  /**
+   * Calls the configured Gemini LLM with a strict system instruction and low temperature.
+   * Retries HTTP 429 rate-limit errors with exponential backoff.
+   */
+  async generateAnswer(
+    params: {
+      systemInstruction: string;
+      prompt: string;
+      temperature?: number;
+    },
+    overrides?: {
+      client?: Pick<GeminiModelsClient, 'generateContent'>;
+      maxRetries?: number;
+      baseDelayMs?: number;
+      sleep?: (ms: number) => Promise<void>;
+    },
+  ): Promise<string> {
+    const model = this.getLlmModel();
+    const modelsClient = overrides?.client ?? this.getModelsClient();
+
+    const retryOpts: RetryOptions = {
+      maxRetries: overrides?.maxRetries ?? DEFAULT_MAX_RETRIES,
+      baseDelayMs: overrides?.baseDelayMs ?? DEFAULT_BASE_DELAY_MS,
+      sleep: overrides?.sleep,
+      onRetry: (attempt, max, delay) => {
+        this.logger.warn(
+          `Gemini generation rate limit (429); retry ${attempt}/${max} in ${delay}ms.`,
+        );
+      },
+    };
+
+    let response: { text?: string };
+    try {
+      response = await retryOnRateLimit(
+        () =>
+          modelsClient.generateContent({
+            model,
+            contents: params.prompt,
+            config: {
+              systemInstruction: params.systemInstruction,
+              temperature: params.temperature ?? 0.1,
+            },
+          }),
+        retryOpts,
+      );
+    } catch (error) {
+      if (error instanceof HttpException) {
+        throw error;
+      }
+      const status =
+        error && typeof error === 'object' && 'status' in error
+          ? String((error as { status: unknown }).status)
+          : 'unknown';
+      this.logger.error(
+        `Gemini generation failed (model=${model}, status=${status}).`,
+      );
+      throw new BadGatewayException(
+        `Gemini generation failed (status=${status}). Check your GEMINI_API_KEY and GEMINI_MODEL in backend/.env.`,
+      );
+    }
+
+    const answer = response.text?.trim();
+    if (!answer) {
+      throw new BadGatewayException(
+        'Gemini returned an empty answer. Please try again.',
+      );
+    }
+    return answer;
   }
 }
