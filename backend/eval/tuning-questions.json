@@ -1,0 +1,50 @@
+[
+  {
+    "id": "T1",
+    "category": "answerable",
+    "question": "How long do students have to check into a booked study room before losing it?",
+    "expectedSource": "campus-policies.txt",
+    "expectedKeywords": ["15 minutes", "forfeited"],
+    "expectedAnswer": "Study room reservations are forfeited if nobody checks in within 15 minutes of the start time."
+  },
+  {
+    "id": "T2",
+    "category": "answerable",
+    "question": "What is the minimum attendance needed to sit for the final exam?",
+    "expectedSource": "academic-regulations.txt",
+    "expectedKeywords": ["75%"],
+    "expectedAnswer": "In courses with mandatory attendance, a minimum attendance rate of 75% is required to sit for the final examination."
+  },
+  {
+    "id": "T3",
+    "category": "answerable",
+    "question": "How much storage do student email accounts include?",
+    "expectedSource": "it-and-career-services.txt",
+    "expectedKeywords": ["50 GB"],
+    "expectedAnswer": "Student email accounts include 50 GB of mailbox storage (and 250 GB of cloud drive space)."
+  },
+  {
+    "id": "T4",
+    "category": "tricky",
+    "question": "What happens if a student cancels their housing contract on July 1?",
+    "expectedSource": "financial-aid-and-housing.txt",
+    "expectedKeywords": ["50%", "300"],
+    "expectedAnswer": "Cancelling after June 15 (and before July 31) forfeits 50% of the $300.00 housing security deposit ($150.00)."
+  },
+  {
+    "id": "T5",
+    "category": "unanswerable",
+    "question": "What is the phone number for the campus dental clinic?",
+    "expectedSource": null,
+    "expectedKeywords": [],
+    "expectedAnswer": "I don't know based on the uploaded documents."
+  },
+  {
+    "id": "T6",
+    "category": "unanswerable",
+    "question": "Who won the 2022 FIFA World Cup?",
+    "expectedSource": null,
+    "expectedKeywords": [],
+    "expectedAnswer": "I don't know based on the uploaded documents."
+  }
+]
